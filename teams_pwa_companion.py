@@ -40,7 +40,9 @@ TEAMS_IDB_DIR = (
     / ".config/google-chrome/Default/IndexedDB/https_teams.cloud.microsoft_0.indexeddb.leveldb"
 )
 
-UNREAD_RE = re.compile(r"\((\d+)\)")
+# Teams prefixes its page title with the unread count: "(8) Chat | ... | Microsoft Teams".
+# Anchored so a chat/channel name such as "Team (2)" is never mistaken for the count.
+UNREAD_RE = re.compile(r"(?:^|\s-\s)\s*\((\d+)\)")
 MEETING_START_RE = re.compile(
     rb'searchKey".*?(19:meeting_[^"@]+@thread\.v2_\d+).*?messageType"\s*Event/Call"\s*threadType"\s*meeting".*?<meetingDetails>',
     re.DOTALL,
@@ -552,6 +554,29 @@ class TeamsPwaCompanion:
                 )
                 break
 
+    def _atspi_teams_title(self) -> str | None:
+        """Return the Teams PWA page title (e.g. "(3) Chat | X | Microsoft Teams") via AT-SPI."""
+        try:
+            import gi
+
+            gi.require_version("Atspi", "2.0")
+            from gi.repository import Atspi
+
+            desktop = Atspi.get_desktop(0)
+            for i in range(desktop.get_child_count()):
+                app = desktop.get_child_at_index(i)
+                if not app or "chrome" not in (app.get_name() or "").lower():
+                    continue
+                for j in range(app.get_child_count()):
+                    win = app.get_child_at_index(j)
+                    name = (win.get_name() or "") if win else ""
+                    # PWA windows have no " - Google Chrome" suffix (regular browser windows do)
+                    if "Microsoft Teams" in name and not name.endswith("Google Chrome"):
+                        return re.split(r" - (?:High|Memory|Using)", name)[0]
+        except Exception:
+            pass
+        return None
+
     def _find_teams_window(self) -> tuple[str | None, str | None]:
         """
         Discover the Microsoft Teams PWA window title and backend handle across Linux desktops:
@@ -576,6 +601,13 @@ class TeamsPwaCompanion:
                     if "(PWA)" in text:
                         break
             if pwa_title:
+                # Chrome 157+ reports only the app name ("Microsoft Teams (PWA)") as the KWin
+                # caption, so the "(N)" unread prefix is gone. The real page title is still
+                # exposed on the AT-SPI accessibility bus.
+                if not UNREAD_RE.search(pwa_title):
+                    atspi_title = self._atspi_teams_title()
+                    if atspi_title:
+                        pwa_title = atspi_title
                 return pwa_title, pwa_match_id
         except Exception:
             pass
@@ -765,7 +797,9 @@ class TeamsPwaCompanion:
             if kind == "meeting"
             else "Incoming Microsoft Teams Call"
         )
-        self.launcher_bridge.set_badge(max(1, self.last_unread_count), urgent=True)
+        # Keep the real unread count: forcing it to >= 1 left a stale "1" on the taskbar icon
+        # because the poll loop only re-publishes the badge when the count changes.
+        self.launcher_bridge.set_badge(max(0, self.last_unread_count), urgent=True)
         self._play_sound(kind=kind)
         self._send_desktop_notification(
             summary=f"{prefix} {clean_summary or default_title}",
