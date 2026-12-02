@@ -55,8 +55,16 @@ if [[ "${TARGET}" == "all" || "${TARGET}" == "outlook" ]]; then
     SERVICES+=("outlook-pwa-companion.service")
 fi
 
+if [[ "${TARGET}" == "all" || "${TARGET}" == "whatsapp" ]]; then
+    install_service \
+        "whatsapp-pwa-companion" \
+        "${SCRIPT_DIR}/whatsapp_pwa_companion.py" \
+        "System Tray, Unread Badge & Alert Companion for WhatsApp Web PWA"
+    SERVICES+=("whatsapp-pwa-companion.service")
+fi
+
 if [[ ${#SERVICES[@]} -eq 0 ]]; then
-    echo "Usage: $0 [all|teams|outlook]" >&2
+    echo "Usage: $0 [all|teams|outlook|whatsapp]" >&2
     exit 1
 fi
 

@@ -1,0 +1,16 @@
+{
+  "manifest_version": 3,
+  "name": "WhatsApp PWA Unread Title Badge",
+  "version": "1.0.0",
+  "description": "Mirrors WhatsApp Web's unread count (navigator.setAppBadge / Chats badge / #pane-side unread indicators) into document.title so whatsapp_pwa_companion.py displays the exact live count on Linux.",
+  "content_scripts": [
+    {
+      "matches": [
+        "https://web.whatsapp.com/*"
+      ],
+      "js": ["content.js"],
+      "run_at": "document_start",
+      "world": "MAIN"
+    }
+  ]
+}
