@@ -555,7 +555,7 @@ class WhatsAppPwaCompanion:
             if increased and self.title_count_supported:
                 self._play_sound(kind="message")
                 self._send_desktop_notification(
-                    summary=f"WhatsApp: {unread_count} unread chat(s)",
+                    summary=f"WhatsApp: {unread_count} unread message(s)",
                     body=clean_title,
                     critical=False,
                 )

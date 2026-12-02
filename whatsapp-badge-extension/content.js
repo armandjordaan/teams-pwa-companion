@@ -87,7 +87,7 @@
     return null;
   }
 
-  // 3. Fallback: sum unread message badges across chat rows inside #pane-side.
+  // 3. Sum unread message badges across chat rows inside #pane-side.
   function readPaneSideUnreadCount() {
     const pane = document.querySelector("#pane-side");
     if (!pane) return null;
@@ -96,9 +96,20 @@
     let total = 0;
 
     const badges = pane.querySelectorAll(
-      'span[aria-label*="unread message" i], span[data-testid="icon-unread-count"], span[aria-label="Unread"], [aria-label*="unread message" i]'
+      'span[aria-label*="unread" i], span[data-testid="icon-unread-count"], [aria-label*="unread message" i]'
     );
     for (const badge of badges) {
+      if (badge.tagName === "BUTTON" || badge.closest("button[aria-label='Unread']")) {
+        continue;
+      }
+      const aria = (badge.getAttribute("aria-label") || "").trim();
+      const testId = badge.getAttribute("data-testid") || "";
+      const ariaNumMatch = aria.match(/(\d[\d,]*)\s*unread/i);
+      const isMarkedUnread = /^unread$/i.test(aria);
+      if (!ariaNumMatch && !isMarkedUnread && testId !== "icon-unread-count") {
+        continue;
+      }
+
       const row =
         badge.closest('[role="listitem"]') ||
         badge.closest('[role="row"]') ||
@@ -108,10 +119,8 @@
       if (seenRows.has(row)) continue;
       seenRows.add(row);
 
-      const aria = (badge.getAttribute("aria-label") || "").trim();
-      const m = aria.match(/(\d[\d,]*)\s*unread/i);
-      if (m) {
-        total += parseInt(m[1].replace(/,/g, ""), 10);
+      if (ariaNumMatch) {
+        total += parseInt(ariaNumMatch[1].replace(/,/g, ""), 10);
         continue;
       }
       const txt = (badge.textContent || "").trim();
@@ -127,15 +136,15 @@
   }
 
   function readDomUnreadCount() {
-    const navCount = readNavRailUnreadCount();
-    if (navCount !== null && navCount > 0) {
-      return navCount;
-    }
+    // Prefer the sum of unread messages across #pane-side chats (e.g. 15 messages across 6 chats),
+    // while using the left-rail Chats badge (unread chat count) as a floor in case unread chats
+    // are scrolled outside the virtualized #pane-side viewport.
     const paneCount = readPaneSideUnreadCount();
-    if (paneCount !== null) {
-      return paneCount;
+    const navCount = readNavRailUnreadCount();
+    if (paneCount !== null && navCount !== null) {
+      return Math.max(paneCount, navCount);
     }
-    return navCount;
+    return paneCount !== null ? paneCount : navCount;
   }
 
   function syncTitle() {
@@ -162,7 +171,7 @@
     const head = document.head || document.documentElement;
     if (head) {
       new MutationObserver(() => {
-        if (currentCount > 0 && !PREFIX_RE.test(document.title)) {
+        if (currentCount > 0 && !document.title.startsWith(`(${currentCount}) `)) {
           applyTitle(currentCount);
         }
       }).observe(head, { childList: true, characterData: true, subtree: true });

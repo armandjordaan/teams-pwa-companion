@@ -8,8 +8,8 @@ See [CONTEXT.md](file:///home/ajordaan/Documents/teams_for_linux_not_sharing_scr
   - [outlook_pwa_companion.py](file:///home/ajordaan/Documents/teams_for_linux_not_sharing_screen/outlook_pwa_companion.py)
   - [whatsapp_pwa_companion.py](file:///home/ajordaan/Documents/teams_for_linux_not_sharing_screen/whatsapp_pwa_companion.py)
 - **Chrome Unread Title Extensions**:
-  - [outlook-badge-extension/](file:///home/ajordaan/Documents/teams_for_linux_not_sharing_screen/outlook-badge-extension/manifest.json)
-  - [whatsapp-badge-extension/](file:///home/ajordaan/Documents/teams_for_linux_not_sharing_screen/whatsapp-badge-extension/manifest.json)
+  - [outlook-badge-extension/](file:///home/ajordaan/Documents/teams_for_linux_not_sharing_screen/outlook-badge-extension/manifest.json) (mirrors Outlook Inbox unread count into `document.title`)
+  - [whatsapp-badge-extension/](file:///home/ajordaan/Documents/teams_for_linux_not_sharing_screen/whatsapp-badge-extension/manifest.json) (sums `#pane-side` unread message badges into `document.title`, with left-rail chat-count floor)
 - **Installer**: [install.sh](file:///home/ajordaan/Documents/teams_for_linux_not_sharing_screen/install.sh) (`./install.sh [all|teams|outlook|whatsapp]`)
 - **Systemd Services**: `~/.config/systemd/user/{teams,outlook,whatsapp}-pwa-companion.service`
 

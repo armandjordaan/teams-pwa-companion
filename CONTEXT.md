@@ -17,17 +17,22 @@ A suite of user-level systemd daemons for Kubuntu 26.04 / KDE Plasma 6 Wayland (
 ## Data flow for the unread count
 1. `poll_kwin_window()` runs on a 1-second timer and locates the PWA window via KWin (or desktop fallback).
 2. If the KWin caption has no `(N)`, AT-SPI supplies the real page title (stripping Chrome audio/memory suffixes).
-3. For Outlook and WhatsApp, the optional unpacked Chrome MV3 extensions mirror the live DOM unread count (falling back to `navigator.setAppBadge`) into `document.title` as `(N) ...`; without the extensions, incoming D-Bus desktop notifications increment a fallback counter.
+3. For Outlook and WhatsApp, the optional unpacked Chrome MV3 extensions mirror the live DOM unread count into `document.title` as `(N) ...` (falling back to `navigator.setAppBadge` only when the DOM view is unmounted):
+   - Outlook reads the Inbox folder unread counter.
+   - WhatsApp sums per-chat unread message badges in `#pane-side`, using the left-rail Chats badge (unread chat count) as a floor when unread chats are scrolled out of view.
+   Without the extensions, incoming D-Bus desktop notifications increment a fallback counter.
 4. Anchored regexes extract `N`; on change, the tray icon, tooltip, and launcher badge are updated without ever forcing `max(1, count)`.
 
 ## Recent changes
-- **2026-12-01 — Fixed Teams tray count missing and taskbar badge stuck at "1"** (branch `fix-unread-badge-count`):
+- **2026-12-01 — Fixed Teams tray count missing and taskbar badge stuck at "1"**:
   - Cause 1: Chrome 157 window captions no longer include the page title -> count always parsed as 0. Fix: AT-SPI title fallback + anchored unread regex.
   - Cause 2: alert path set the launcher badge to `max(1, count)` and the poll loop only republishes on change -> stale `1`. Fix: publish the real count.
-- **2026-12-02 — Added Outlook & WhatsApp PWA companions, Chrome badge extensions, and multi-daemon fixes**:
+- **2026-12-02 — Added Outlook & WhatsApp PWA companions, Chrome badge extensions, and multi-daemon fixes** (PR #1 merged to `main`):
   - Added [outlook_pwa_companion.py](file:///home/ajordaan/Documents/teams_for_linux_not_sharing_screen/outlook_pwa_companion.py), [whatsapp_pwa_companion.py](file:///home/ajordaan/Documents/teams_for_linux_not_sharing_screen/whatsapp_pwa_companion.py), [outlook-badge-extension/](file:///home/ajordaan/Documents/teams_for_linux_not_sharing_screen/outlook-badge-extension/manifest.json), and [whatsapp-badge-extension/](file:///home/ajordaan/Documents/teams_for_linux_not_sharing_screen/whatsapp-badge-extension/manifest.json).
   - Updated [install.sh](file:///home/ajordaan/Documents/teams_for_linux_not_sharing_screen/install.sh) to support `./install.sh [all|teams|outlook|whatsapp]` (default `all`).
   - Hardened D-Bus eavesdropping (`HANDLER_RESULT_HANDLED` on eavesdropped calls to prevent `UnknownMethod` replies, metadata-only origin matching, shared `x-pwa-companion` exclusion), PipeWire cross-app audio detection, anchored regexes, and clear-badge / window-open baselines.
+- **2026-12-02 — Fixed WhatsApp badge extension to count total unread messages instead of unread chats**:
+  - Updated [whatsapp-badge-extension/content.js](file:///home/ajordaan/Documents/teams_for_linux_not_sharing_screen/whatsapp-badge-extension/content.js) to sum `#pane-side` per-chat unread message badges (`Math.max(paneCount, navCount)`) and keep the exact `(${currentCount}) ` title prefix protected from WhatsApp's native chat-count overwrites. Verified live `(N)` AT-SPI counts across Teams, Outlook, and WhatsApp.
 
 ## Open items
 - The AT-SPI walk is synchronous on the Qt main thread; if Chrome hangs it could stall the 1-second poll.
