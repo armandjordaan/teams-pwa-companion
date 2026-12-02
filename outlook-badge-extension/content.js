@@ -50,14 +50,13 @@
   function extractCountFromElement(row) {
     if (!row) return null;
 
-    // A. Check aria-label / title on the row itself
+    // A. Check aria-label / title on the row itself (must explicitly mention "unread")
     for (const attr of ["aria-label", "title"]) {
       const val = (row.getAttribute(attr) || "").trim();
       if (!val) continue;
-      let m =
+      const m =
         val.match(/(\d[\d,]*)\s*unread/i) ||
-        val.match(/unread[^\d]*(\d[\d,]*)/i) ||
-        val.match(/^inbox[^\d]+(\d[\d,]*)\b/i);
+        val.match(/unread[^\d]*(\d[\d,]*)/i);
       if (m) {
         return parseInt(m[1].replace(/,/g, ""), 10);
       }
@@ -108,7 +107,8 @@
 
     const aria = (el.getAttribute("aria-label") || "").trim();
     const title = (el.getAttribute("title") || "").trim();
-    if (/^inbox\b/i.test(aria) || /^inbox\b/i.test(title)) return true;
+    const exactInboxRe = /^inbox(?:\s*$|\s*,\s*(?:selected|folder|\d[\d,]*\s*unread)|\s+\d[\d,]*\s*unread)/i;
+    if (exactInboxRe.test(aria) || exactInboxRe.test(title)) return true;
 
     const firstLine = (el.innerText || "").split(/\r?\n/)[0]?.trim() || "";
     return /^inbox$/i.test(firstLine);
@@ -157,11 +157,9 @@
   }
 
   function syncTitle() {
+    // Prefer DOM Inbox count whenever the folder tree is visible so transient
+    // navigator.setAppBadge / clearAppBadge calls never oscillate the title count.
     const domCount = readInboxUnreadFromDom();
-    if (badgeApiEverPositive && badgeApiCount !== null && (domCount === null || badgeApiCount > 0)) {
-      applyTitle(badgeApiCount);
-      return;
-    }
     if (domCount !== null) {
       applyTitle(domCount);
     } else if (badgeApiCount !== null) {

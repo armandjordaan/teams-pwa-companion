@@ -139,15 +139,9 @@
   }
 
   function syncTitle() {
+    // Prefer DOM unread count whenever the chat UI is mounted so transient
+    // navigator.setAppBadge / clearAppBadge calls never oscillate the title count.
     const domCount = readDomUnreadCount();
-    if (
-      badgeApiEverPositive &&
-      badgeApiCount !== null &&
-      (domCount === null || badgeApiCount > 0)
-    ) {
-      applyTitle(badgeApiCount);
-      return;
-    }
     if (domCount !== null) {
       applyTitle(domCount);
     } else if (badgeApiCount !== null) {
