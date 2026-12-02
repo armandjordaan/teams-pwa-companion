@@ -19,7 +19,7 @@ Running Microsoft Teams as a Google Chrome Progressive Web App (PWA) provides re
 ## Features
 
 - **Live KDE System Tray Icon with Unread Badge**:
-  - Polls KWin's Wayland D-Bus interface (`org.kde.KWin /WindowsRunner`) for the Teams PWA window title (e.g., `Microsoft Teams (PWA) - (8) Chat | ...`) and dynamically renders a red circular badge with the unread count directly on the tray icon.
+  - Locates the Teams PWA window via KWin's Wayland D-Bus interface (`org.kde.KWin /WindowsRunner`) and reads its page title (e.g., `(8) Chat | ... | Microsoft Teams`) from the AT-SPI accessibility bus (Chrome 157+ no longer puts the page title in the window caption), then renders a red circular badge with the unread count directly on the tray icon.
   - **Left-click** the tray icon to immediately focus/activate the Teams PWA window across all monitors (or launch the PWA if it was closed).
   - **Right-click** context menu to inspect unread count, focus/launch Teams, or trigger a test meeting alert.
 - **Native KDE Taskbar Unread Badge**:
@@ -41,6 +41,7 @@ Running Microsoft Teams as a Google Chrome Progressive Web App (PWA) provides re
 | [NOTES.md](file:///home/ajordaan/Documents/teams_for_linux_not_sharing_screen/NOTES.md) | Deep-dive root cause analysis of `teams-for-linux` Snap screen-sharing failures and Chrome PWA notification architecture on Kubuntu 26.04. |
 | [AGENTS.md](file:///home/ajordaan/Documents/teams_for_linux_not_sharing_screen/AGENTS.md) | Instructions and technical context for AI coding agents. |
 | [GEMINI.md](file:///home/ajordaan/Documents/teams_for_linux_not_sharing_screen/GEMINI.md) | Gemini / Antigravity agent guidelines for this repository. |
+| [CONTEXT.md](file:///home/ajordaan/Documents/teams_for_linux_not_sharing_screen/CONTEXT.md) | Running project context: current state, recent changes and open items. |
 | [CLAUDE.md](file:///home/ajordaan/Documents/teams_for_linux_not_sharing_screen/CLAUDE.md) | Claude Code agent guidelines for this repository. |
 | [LICENSE](file:///home/ajordaan/Documents/teams_for_linux_not_sharing_screen/LICENSE) | MIT License. |
 
@@ -86,6 +87,16 @@ systemctl --user disable --now teams-pwa-companion.service
    - Enable **Play sounds for incoming calls and notifications**.
    - Enable **Show notifications during calls and meetings** (optional, recommended).
    - Under **Meetings**, set **Meeting started notification** to **Banner and feed**.
+
+---
+
+## Troubleshooting
+
+- **Tray shows no count / taskbar badge wrong**: check that AT-SPI sees the PWA window:
+  ```bash
+  python3 -I -c "import gi; gi.require_version('Atspi','2.0'); from gi.repository import Atspi as A; d=A.get_desktop(0); [print(repr(w.get_name())) for i in range(d.get_child_count()) for a in [d.get_child_at_index(i)] if a and 'chrome' in (a.get_name() or '').lower() for w in [a.get_child_at_index(j) for j in range(a.get_child_count())] if w]"
+  ```
+  The Teams window should read `(N) Chat | ... | Microsoft Teams` when there are unread messages. Restart the service afterwards: `systemctl --user restart teams-pwa-companion.service`.
 
 ---
 
