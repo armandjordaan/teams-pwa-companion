@@ -54,12 +54,32 @@ Switching to the **Google Chrome Teams PWA** (`chrome-ompifgpmddkgmclendfeacglno
 
 ---
 
+## Investigation 3: Tray Count Missing & Taskbar Badge Stuck at "1" (Chrome 157, Dec 2026)
+
+**Symptoms**: the system tray icon stopped showing the unread count, and the taskbar icon always showed `1` regardless of the real number.
+
+### Root Cause 1: Chrome 157 PWA window captions no longer include the page title
+- `google-chrome-stable` 157.0.8103.78 reports only the app name as the Wayland window caption. A KWin script dump (`workspace.windowList()`) shows the Teams window caption is exactly `Microsoft Teams (PWA)`; Outlook (`Outlook (PWA)`) and WhatsApp (`WhatsApp Web`) behave the same way.
+- Previously the caption was `Microsoft Teams (PWA) - (8) Chat | ...`. `org.kde.krunner1.Match("Microsoft Teams")` returns that caption, so the `(N)` regex never matched and the count was always `0`.
+- Chrome 157 still has no `com.canonical.Unity.LauncherEntry` support and emits no badge signal on D-Bus (`grep` of `/opt/google/chrome/chrome` finds only `org.kde.StatusNotifierItem/Watcher` strings).
+- **Fix**: the real page title (`Chat | Jira | Microsoft Teams - High memory usage - 1.6 GB`, i.e. `(N) Chat | ...` when unread) is still exposed on the **AT-SPI accessibility bus**. `_atspi_teams_title()` walks the `Google Chrome` AT-SPI application windows and picks the one containing `Microsoft Teams` that does **not** end with `Google Chrome` (regular browser windows have that suffix, PWA windows do not). `_find_teams_window()` uses it whenever the KWin caption has no count. KWin is still used for the match id (focus/raise).
+- `UNREAD_RE` is anchored (`(?:^|\s-\s)\s*\((\d+)\)`) so a chat/channel named e.g. `Team (2)` is not read as 2 unread.
+
+### Root Cause 2: Alert path forced the launcher badge to `max(1, count)`
+- `_trigger_persistent_meeting_alert()` called `launcher_bridge.set_badge(max(1, self.last_unread_count), urgent=True)`. `poll_kwin_window()` only republishes the badge when the count/title *changes*, so once an alert (or a PipeWire false positive) fired with 0 unread, the badge stayed at `1` forever.
+- **Fix**: publish `max(0, self.last_unread_count)` (the real count) with `urgent=True`.
+
+### Caveat
+The AT-SPI path was verified to return the window title and the service publishes count `0` on startup (stale `1` cleared), but the `(N)` case was not observed live because there were no unread messages at the time. Re-check when a real unread arrives.
+
+---
+
 ## Solution Architecture (`teams_pwa_companion.py`)
 
 [teams_pwa_companion.py](file:///home/ajordaan/Documents/teams_for_linux_not_sharing_screen/teams_pwa_companion.py) bridges these gaps without modifying Chrome or requiring root privileges:
 
 1. **KWin Wayland Window Introspection (`org.kde.KWin /WindowsRunner`)**:
-   - Calls `org.kde.krunner1.Match("Microsoft Teams")` over the session D-Bus to read the real-time window title (`Microsoft Teams (PWA) - (8) Chat | ...`) and extract the unread count `(N)`.
+   - Calls `org.kde.krunner1.Match("Microsoft Teams")` over the session D-Bus to find the PWA window. On Chrome <= 156 the caption carried the title (`Microsoft Teams (PWA) - (8) Chat | ...`); on Chrome 157+ it is only `Microsoft Teams (PWA)`, so the title / unread count `(N)` is read from the **AT-SPI** accessibility bus instead (see Investigation 3).
    - Uses `org.kde.krunner1.Run(match_id, "")` to natively focus and raise the Wayland window when the user clicks the KDE system tray icon.
 2. **KDE System Tray (`PyQt6.QtWidgets.QSystemTrayIcon`)**:
    - Registers a native `StatusNotifierItem` with `org.kde.StatusNotifierWatcher`.

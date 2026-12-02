@@ -1,0 +1,19 @@
+{
+  "manifest_version": 3,
+  "name": "Outlook PWA Unread Title Badge",
+  "version": "1.0.0",
+  "description": "Mirrors Outlook on the Web's unread count (navigator.setAppBadge / Inbox folder badge) into document.title so outlook_pwa_companion.py displays the exact live count on Linux.",
+  "content_scripts": [
+    {
+      "matches": [
+        "https://outlook.office.com/*",
+        "https://outlook.office365.com/*",
+        "https://outlook.cloud.microsoft/*",
+        "https://outlook.live.com/*"
+      ],
+      "js": ["content.js"],
+      "run_at": "document_start",
+      "world": "MAIN"
+    }
+  ]
+}
