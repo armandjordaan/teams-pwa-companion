@@ -12,12 +12,17 @@ Fixes three gaps in Google Chrome's Linux PWA implementation on Kubuntu / KDE Pl
    or calls arrive.
 """
 
+import gzip
+import json
+import logging
+import logging.handlers
 import os
 import re
 import shutil
 import subprocess
 import sys
 import time
+from datetime import datetime
 from pathlib import Path
 
 import dbus
@@ -102,6 +107,96 @@ def is_whatsapp_pwa_title(name: str) -> bool:
     ).strip()
     stripped = re.sub(r"\s*\(\d[\d,]*\)$", "", stripped).strip()
     return stripped in ("WhatsApp", "WhatsApp Web", "web.whatsapp.com")
+
+
+# --- Notification log: one JSON line per matched desktop notification, rotated daily ---
+NOTIFICATION_LOG_NAME = "whatsapp"
+NOTIFICATION_LOG_RETENTION_DAYS = 30
+NOTIFICATION_LOG_DIR = (
+    Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state")
+    / "pwa-companions"
+)
+
+
+class _PrivateTimedRotatingFileHandler(logging.handlers.TimedRotatingFileHandler):
+    """Daily handler whose (re)opened log file is always mode 0600."""
+
+    def _open(self):
+        stream = super()._open()
+        try:
+            os.chmod(self.baseFilename, 0o600)
+        except OSError:
+            pass
+        return stream
+
+
+def _setup_notification_logger() -> logging.Logger:
+    """File logger at ~/.local/state/pwa-companions/whatsapp-notifications.log.
+
+    Rotates at local midnight; each archive is gzipped as <log>.YYYY-MM-DD.gz and the
+    newest 30 are kept. Files are 0600 because notification bodies contain message text.
+    Failure to open the log must never break the daemon, so errors fall back to no logging.
+    """
+    logger = logging.getLogger("whatsapp.notifications")
+    if logger.handlers:
+        return logger
+    logger.setLevel(logging.INFO)
+    logger.propagate = False
+    try:
+        NOTIFICATION_LOG_DIR.mkdir(parents=True, exist_ok=True)
+        os.chmod(NOTIFICATION_LOG_DIR, 0o700)
+        log_path = NOTIFICATION_LOG_DIR / f"{NOTIFICATION_LOG_NAME}-notifications.log"
+        handler = _PrivateTimedRotatingFileHandler(
+            log_path,
+            when="midnight",
+            backupCount=NOTIFICATION_LOG_RETENTION_DAYS,
+            encoding="utf-8",
+        )
+
+        def _namer(name: str) -> str:
+            return name + ".gz"
+
+        def _rotator(source: str, dest: str) -> None:
+            with open(source, "rb") as src, gzip.open(dest, "wb") as dst:
+                shutil.copyfileobj(src, dst)
+            os.chmod(dest, 0o600)
+            os.remove(source)
+
+        handler.namer = _namer
+        handler.rotator = _rotator
+        handler.setFormatter(logging.Formatter("%(message)s"))
+        logger.addHandler(handler)
+    except Exception as exc:
+        print(
+            f"[whatsapp-pwa-companion] Notification log disabled: {exc}",
+            file=sys.stderr,
+        )
+        logger.addHandler(logging.NullHandler())
+    return logger
+
+
+NOTIFICATION_LOGGER = _setup_notification_logger()
+
+
+def log_notification(app_name: str, summary: str, body: str, hints: dict, kind: str):
+    """Append one matched notification to the daily-rotated log (never raises)."""
+    try:
+        NOTIFICATION_LOGGER.info(
+            json.dumps(
+                {
+                    "ts": datetime.now().astimezone().isoformat(timespec="milliseconds"),
+                    "app": app_name,
+                    "origin": str(hints.get("x-kde-origin-name") or ""),
+                    "desktop_entry": str(hints.get("desktop-entry") or ""),
+                    "summary": summary,
+                    "body": body,
+                    "kind": kind,
+                },
+                ensure_ascii=False,
+            )
+        )
+    except Exception:
+        pass
 
 
 class UnityLauncherBridge(dbus.service.Object):
@@ -347,6 +442,15 @@ class WhatsAppPwaCompanion:
                 self.last_notification_key = dedupe_key
                 self.last_notification_time = now
 
+                log_notification(
+                    app_name,
+                    summary,
+                    body,
+                    hints,
+                    "call"
+                    if any(k in content_lower for k in CALL_KEYWORDS)
+                    else "message",
+                )
                 if any(k in content_lower for k in CALL_KEYWORDS):
                     self._play_sound(kind="call")
                     self.launcher_bridge.set_badge(

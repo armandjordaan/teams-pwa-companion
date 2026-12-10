@@ -111,6 +111,10 @@ systemctl --user status teams-pwa-companion.service outlook-pwa-companion.servic
 # View live logs for all three daemons
 journalctl --user -u teams-pwa-companion.service -u outlook-pwa-companion.service -u whatsapp-pwa-companion.service -f
 
+# Notification history (one JSON line per notification; rotated daily, gzipped, kept 30 days)
+tail -f ~/.local/state/pwa-companions/{teams,outlook,whatsapp}-notifications.log
+zcat ~/.local/state/pwa-companions/whatsapp-notifications.log.2026-12-10.gz   # an archived day
+
 # Restart a companion daemon
 systemctl --user restart whatsapp-pwa-companion.service
 
