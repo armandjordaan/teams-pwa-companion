@@ -118,6 +118,21 @@ NOTIFICATION_LOG_DIR = (
 )
 
 
+def _prune_old_archives(log_dir: Path, log_name: str) -> None:
+    """Delete archives older than the retention window (quiet days create no archive,
+    so the 30-file cap alone could keep message text longer than 30 days)."""
+    cutoff = time.time() - NOTIFICATION_LOG_RETENTION_DAYS * 86400
+    try:
+        for archive in log_dir.glob(f"{log_name}-notifications.log.*.gz"):
+            try:
+                if archive.stat().st_mtime < cutoff:
+                    archive.unlink()
+            except OSError:
+                pass
+    except OSError:
+        pass
+
+
 class _PrivateTimedRotatingFileHandler(logging.handlers.TimedRotatingFileHandler):
     """Daily handler whose (re)opened log file is always mode 0600."""
 
@@ -157,11 +172,17 @@ def _setup_notification_logger() -> logging.Logger:
             return name + ".gz"
 
         def _rotator(source: str, dest: str) -> None:
-            with open(source, "rb") as src, gzip.open(dest, "wb") as dst:
+            # Compress to a temp file and rename, so a crash mid-gzip never leaves a
+            # truncated <dest> that would make later rollovers think they already ran.
+            tmp = dest + ".tmp"
+            with open(source, "rb") as src, gzip.open(tmp, "wb") as dst:
                 shutil.copyfileobj(src, dst)
-            os.chmod(dest, 0o600)
+            os.chmod(tmp, 0o600)
+            os.replace(tmp, dest)
             os.remove(source)
+            _prune_old_archives(NOTIFICATION_LOG_DIR, NOTIFICATION_LOG_NAME)
 
+        _prune_old_archives(NOTIFICATION_LOG_DIR, NOTIFICATION_LOG_NAME)
         handler.namer = _namer
         handler.rotator = _rotator
         handler.setFormatter(logging.Formatter("%(message)s"))

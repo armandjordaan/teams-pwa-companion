@@ -53,5 +53,5 @@ After modifying any daemon script or [install.sh](file:///home/ajordaan/Document
 ## Notification Logs
 - Each companion logs only the desktop notifications that matched its own app (so no duplicates across daemons) to `${XDG_STATE_HOME:-~/.local/state}/pwa-companions/{teams,outlook,whatsapp}-notifications.log`.
 - Format: one JSON object per line (`ts`, `app`, `origin`, `desktop_entry`, `summary`, `body`, `kind`).
-- Rotation: `TimedRotatingFileHandler` at local midnight; archives are gzipped (`<log>.YYYY-MM-DD.gz`) and the newest 30 are kept. Files are `0600` and the directory `0700` because bodies contain message text.
+- Rotation: `TimedRotatingFileHandler` at local midnight; archives are gzipped (`<log>.YYYY-MM-DD.gz`) and the newest 30 are kept and anything older than 30 days (by mtime) is pruned at startup and after each rotation. Files are `0600` and the directory `0700` because bodies contain message text.
 - The helper (`log_notification`) is duplicated in each script by design (no shared module to install); it never raises, so a log failure cannot break a daemon. Notifications from the companions themselves are not logged.
