@@ -206,7 +206,9 @@ def _setup_notification_logger() -> logging.Logger:
             # live log), then compress it. A leftover .pending is finished on the next
             # rollover or at startup.
             pending = dest + ".pending"
-            if os.path.exists(source):
+            if os.path.exists(source) and os.path.getsize(source) == 0:
+                os.remove(source)  # a day with no notifications gets no archive
+            elif os.path.exists(source):
                 if os.path.exists(pending):
                     with open(source, "rb") as src, open(pending, "ab") as dst:
                         shutil.copyfileobj(src, dst)
