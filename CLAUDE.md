@@ -11,6 +11,7 @@ See [CONTEXT.md](file:///home/ajordaan/Documents/teams_for_linux_not_sharing_scr
   - [outlook-badge-extension/](file:///home/ajordaan/Documents/teams_for_linux_not_sharing_screen/outlook-badge-extension/manifest.json) (mirrors Outlook Inbox unread count into `document.title`)
   - [whatsapp-badge-extension/](file:///home/ajordaan/Documents/teams_for_linux_not_sharing_screen/whatsapp-badge-extension/manifest.json) (sums `#pane-side` unread message badges into `document.title`, with left-rail chat-count floor)
 - **Installer**: [install.sh](file:///home/ajordaan/Documents/teams_for_linux_not_sharing_screen/install.sh) (`./install.sh [all|teams|outlook|whatsapp]`)
+- **Notification Logs**: `~/.local/state/pwa-companions/{teams,outlook,whatsapp}-notifications.log` (JSON lines, daily rotation, gzipped, 30-day retention; see AGENTS.md)
 - **Systemd Services**: `~/.config/systemd/user/{teams,outlook,whatsapp}-pwa-companion.service`
 
 ## Development Workflow

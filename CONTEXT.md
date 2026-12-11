@@ -24,6 +24,7 @@ A suite of user-level systemd daemons for Kubuntu 26.04 / KDE Plasma 6 Wayland (
 4. Anchored regexes extract `N`; on change, the tray icon, tooltip, and launcher badge are updated without ever forcing `max(1, count)`.
 
 ## Recent changes
+- **2026-12-11 — Added per-app notification logs**: `~/.local/state/pwa-companions/{teams,outlook,whatsapp}-notifications.log`, JSON lines, rotated daily at midnight, gzipped, 30-day retention, mode `0600`. Details in [AGENTS.md](file:///home/ajordaan/Documents/teams_for_linux_not_sharing_screen/AGENTS.md#notification-logs).
 - **2026-12-01 — Fixed Teams tray count missing and taskbar badge stuck at "1"**:
   - Cause 1: Chrome 157 window captions no longer include the page title -> count always parsed as 0. Fix: AT-SPI title fallback + anchored unread regex.
   - Cause 2: alert path set the launcher badge to `max(1, count)` and the poll loop only republishes on change -> stale `1`. Fix: publish the real count.

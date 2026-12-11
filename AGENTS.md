@@ -49,3 +49,12 @@ After modifying any daemon script or [install.sh](file:///home/ajordaan/Document
    ```bash
    journalctl --user -u teams-pwa-companion.service -u outlook-pwa-companion.service -u whatsapp-pwa-companion.service -n 50 --no-pager
    ```
+
+## Notification Logs
+- Each companion logs only the desktop notifications that matched its own app (so no duplicates across daemons) to `${XDG_STATE_HOME:-~/.local/state}/pwa-companions/{teams,outlook,whatsapp}-notifications.log`.
+- Format: one JSON object per line (`ts`, `app`, `origin`, `desktop_entry`, `summary`, `body`, `kind`). Outlook and WhatsApp log after their existing 3-second duplicate check, so an identical repeat within 3s is not logged; Teams has no such check and logs every matched notification.
+- Rotation: `TimedRotatingFileHandler` at local midnight, triggered by the first write after midnight (a day with no notifications creates no archive). Archives are gzipped as `<log>.YYYY-MM-DD.gz`, named after the day the messages arrived.
+- Retention: the newest 30 archives are kept, and archives whose filename date is more than 30 days old are deleted (judged by filename date, not mtime). This runs at startup, after each rotation and hourly (`maintain_notification_log`, driven by a `QTimer` in `main()`); the hourly pass also archives a live log that has been idle for more than 30 days so old message text never lingers in it.
+- Crash safety: rotation moves the live log to `<archive>.gz.pending`, compresses it to `.gz.tmp` and renames it into place. Leftover `.pending` files are finished and `.tmp` files deleted at startup / next rotation.
+- Files are `0600` and the directory `0700` because bodies contain message text.
+- The helper block (`log_notification` and friends) is duplicated in each script by design (no shared module to install); it never raises, so a log failure cannot break a daemon. Notifications from the companions themselves are not logged.

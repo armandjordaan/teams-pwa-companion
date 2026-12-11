@@ -12,12 +12,17 @@ Fixes three gaps in Google Chrome's Linux PWA implementation on Kubuntu / KDE Pl
    or calls arrive.
 """
 
+import gzip
+import json
+import logging
+import logging.handlers
 import os
 import re
 import shutil
 import subprocess
 import sys
 import time
+from datetime import datetime, timedelta
 from pathlib import Path
 
 import dbus
@@ -102,6 +107,185 @@ def is_whatsapp_pwa_title(name: str) -> bool:
     ).strip()
     stripped = re.sub(r"\s*\(\d[\d,]*\)$", "", stripped).strip()
     return stripped in ("WhatsApp", "WhatsApp Web", "web.whatsapp.com")
+
+
+# --- Notification log: one JSON line per matched desktop notification, rotated daily ---
+NOTIFICATION_LOG_NAME = "whatsapp"
+NOTIFICATION_LOG_RETENTION_DAYS = 30
+NOTIFICATION_LOG_DIR = (
+    Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state")
+    / "pwa-companions"
+)
+_ARCHIVE_DATE_RE = re.compile(r"\.(\d{4}-\d{2}-\d{2})\.gz$")
+
+
+def _finalize_pending(pending: str, dest: str) -> None:
+    """Gzip a rotated-out log (<dest>.pending) into <dest> via a temp file + rename."""
+    if os.path.exists(dest):
+        # <dest> only ever appears fully written, so the pending copy is redundant.
+        os.remove(pending)
+        return
+    tmp = dest + ".tmp"
+    try:
+        with open(pending, "rb") as src, gzip.open(tmp, "wb") as dst:
+            shutil.copyfileobj(src, dst)
+        os.chmod(tmp, 0o600)
+        os.replace(tmp, dest)
+    except BaseException:
+        try:
+            os.remove(tmp)  # never leave a partial copy of message text behind
+        except OSError:
+            pass
+        raise
+    os.remove(pending)
+
+
+def _recover_and_prune(log_dir: Path, log_name: str) -> None:
+    """Finish interrupted rotations, drop stray temp files and enforce the 30-day limit.
+
+    Retention is judged by the YYYY-MM-DD in the archive *name* (the day the messages
+    arrived), not by file mtime, because rotation only happens on the next write.
+    """
+    prefix = f"{log_name}-notifications.log."
+    try:
+        names = os.listdir(log_dir)
+    except OSError:
+        return
+    cutoff = (datetime.now() - timedelta(days=NOTIFICATION_LOG_RETENTION_DAYS)).date()
+    for fname in names:
+        if not fname.startswith(prefix):
+            continue
+        path = os.path.join(log_dir, fname)
+        try:
+            if fname.endswith(".tmp"):
+                os.remove(path)
+                continue
+            if fname.endswith(".gz.pending"):
+                path = path[: -len(".pending")]
+                _finalize_pending(path + ".pending", path)
+                fname = fname[: -len(".pending")]
+            m = _ARCHIVE_DATE_RE.search(fname)
+            if m and datetime.strptime(m.group(1), "%Y-%m-%d").date() < cutoff:
+                os.remove(path)
+        except (OSError, ValueError):
+            pass
+
+
+class _PrivateTimedRotatingFileHandler(logging.handlers.TimedRotatingFileHandler):
+    """Daily handler whose (re)opened log file is always mode 0600."""
+
+    def _open(self):
+        stream = super()._open()
+        try:
+            os.chmod(self.baseFilename, 0o600)
+        except OSError:
+            pass
+        return stream
+
+
+def _setup_notification_logger() -> logging.Logger:
+    """File logger at ~/.local/state/pwa-companions/whatsapp-notifications.log.
+
+    Rotates at local midnight; each archive is gzipped as <log>.YYYY-MM-DD.gz and the
+    newest 30 are kept (and anything older than 30 days is pruned). Files are 0600
+    because notification bodies contain message text. Failure to open the log must
+    never break the daemon, so errors fall back to no logging.
+    """
+    logger = logging.getLogger("whatsapp.notifications")
+    if logger.handlers:
+        return logger
+    logger.setLevel(logging.INFO)
+    logger.propagate = False
+    try:
+        NOTIFICATION_LOG_DIR.mkdir(parents=True, exist_ok=True)
+        os.chmod(NOTIFICATION_LOG_DIR, 0o700)
+        log_path = NOTIFICATION_LOG_DIR / f"{NOTIFICATION_LOG_NAME}-notifications.log"
+        _recover_and_prune(NOTIFICATION_LOG_DIR, NOTIFICATION_LOG_NAME)
+        handler = _PrivateTimedRotatingFileHandler(
+            log_path,
+            when="midnight",
+            backupCount=NOTIFICATION_LOG_RETENTION_DAYS,
+            encoding="utf-8",
+        )
+
+        def _namer(name: str) -> str:
+            return name + ".gz"
+
+        def _rotator(source: str, dest: str) -> None:
+            # Idempotent and crash-safe: move the live log aside atomically first (so the
+            # "already rolled over" early return in doRollover can never see a leftover
+            # live log), then compress it. A leftover .pending is finished on the next
+            # rollover or at startup.
+            pending = dest + ".pending"
+            if os.path.exists(source) and os.path.getsize(source) == 0:
+                os.remove(source)  # a day with no notifications gets no archive
+            elif os.path.exists(source):
+                if os.path.exists(pending):
+                    with open(source, "rb") as src, open(pending, "ab") as dst:
+                        shutil.copyfileobj(src, dst)
+                    os.remove(source)
+                else:
+                    os.replace(source, pending)
+            if os.path.exists(pending):
+                _finalize_pending(pending, dest)
+            _recover_and_prune(NOTIFICATION_LOG_DIR, NOTIFICATION_LOG_NAME)
+
+        handler.namer = _namer
+        handler.rotator = _rotator
+        handler.setFormatter(logging.Formatter("%(message)s"))
+        logger.addHandler(handler)
+    except Exception as exc:
+        print(
+            f"[whatsapp-pwa-companion] Notification log disabled: {exc}",
+            file=sys.stderr,
+        )
+        logger.addHandler(logging.NullHandler())
+    return logger
+
+
+NOTIFICATION_LOGGER = _setup_notification_logger()
+
+
+def maintain_notification_log() -> None:
+    """Hourly housekeeping: archive a live log that has sat idle past the retention
+    window (rotation otherwise only happens on the next write) and prune old archives."""
+    try:
+        for handler in NOTIFICATION_LOGGER.handlers:
+            if not isinstance(handler, _PrivateTimedRotatingFileHandler):
+                continue
+            handler.acquire()
+            try:
+                age = time.time() - os.stat(handler.baseFilename).st_mtime
+                if age > NOTIFICATION_LOG_RETENTION_DAYS * 86400:
+                    handler.doRollover()
+            except FileNotFoundError:
+                pass
+            finally:
+                handler.release()
+        _recover_and_prune(NOTIFICATION_LOG_DIR, NOTIFICATION_LOG_NAME)
+    except Exception as exc:
+        print(f"[whatsapp-pwa-companion] Notification log maintenance failed: {exc}", file=sys.stderr)
+
+
+def log_notification(app_name: str, summary: str, body: str, hints: dict, kind: str):
+    """Append one matched notification to the daily-rotated log (never raises)."""
+    try:
+        NOTIFICATION_LOGGER.info(
+            json.dumps(
+                {
+                    "ts": datetime.now().astimezone().isoformat(timespec="milliseconds"),
+                    "app": app_name,
+                    "origin": str(hints.get("x-kde-origin-name") or ""),
+                    "desktop_entry": str(hints.get("desktop-entry") or ""),
+                    "summary": summary,
+                    "body": body,
+                    "kind": kind,
+                },
+                ensure_ascii=False,
+            )
+        )
+    except Exception:
+        pass
 
 
 class UnityLauncherBridge(dbus.service.Object):
@@ -347,6 +531,15 @@ class WhatsAppPwaCompanion:
                 self.last_notification_key = dedupe_key
                 self.last_notification_time = now
 
+                log_notification(
+                    app_name,
+                    summary,
+                    body,
+                    hints,
+                    "call"
+                    if any(k in content_lower for k in CALL_KEYWORDS)
+                    else "message",
+                )
                 if any(k in content_lower for k in CALL_KEYWORDS):
                     self._play_sound(kind="call")
                     self.launcher_bridge.set_badge(
@@ -800,6 +993,9 @@ def main():
     app = QApplication(sys.argv)
     app.setQuitOnLastWindowClosed(False)
     app.setApplicationName("WhatsApp PWA Companion")
+    _log_maintenance_timer = QTimer()
+    _log_maintenance_timer.timeout.connect(maintain_notification_log)
+    _log_maintenance_timer.start(3600 * 1000)
     _companion = WhatsAppPwaCompanion(app)
     sys.exit(app.exec())
 
